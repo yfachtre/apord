@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mein Routine Manager</title>
+    <style>
+        :root { --bg: #121212; --card: #1e1e1e; --accent: #00d4ff; --text: #ffffff; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); padding: 15px; margin: 0; }
+        
+        /* Navigation für die Listen */
+        .nav-scroll { display: flex; overflow-x: auto; padding: 10px 0; gap: 10px; border-bottom: 1px solid #333; margin-bottom: 10px; }
+        .nav-item { background: #333; padding: 8px 15px; border-radius: 20px; white-space: nowrap; cursor: pointer; border: 1px solid transparent; }
+        .nav-item.active { background: var(--accent); color: black; font-weight: bold; }
+        
+        /* Layout */
+        .container { padding: 10px; }
+        .input-group { background: var(--card); padding: 15px; border-radius: 15px; margin-top: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        h2 { margin-top: 0; color: var(--accent); }
+        
+        input { background: #333; border: 1px solid #444; color: white; padding: 12px; margin: 5px 0; width: calc(100% - 26px); border-radius: 8px; font-size: 16px; }
+        
+        button { background: var(--accent); color: black; border: none; padding: 14px; border-radius: 8px; width: 100%; font-weight: bold; cursor: pointer; margin-top: 10px; font-size: 16px; }
+        .secondary-btn { background: #333; color: #aaa; font-size: 0.8rem; margin-top: 10px; border: 1px dashed #555; }
+        
+        /* Aufgaben-Liste */
+        .task-list { margin-top: 20px; }
+        .task-item { background: var(--card); padding: 15px; border-radius: 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; border-left: 5px solid var(--accent); animation: fadeIn 0.3s ease; }
+        .task-item.done { opacity: 0.4; border-left-color: #555; text-decoration: line-through; }
+        .delete-btn { color: #ff4d4d; font-size: 1.2rem; padding-left: 10px; }
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+    <div class="nav-scroll" id="categoryNav"></div>
+    <button class="secondary-btn" onclick="addCategory()">+ Neue Liste erstellen</button>
+
+    <div class="container">
+        <div id="activeCategoryTitle"></div>
+        
+        <div class="input-group">
+            <input type="text" id="taskInput" placeholder="Was ist zu tun?">
+            <input type="time" id="timeInput">
+            <button onclick="addTask()">Hinzufügen & Erinnern</button>
+        </div>
+
+        <div id="taskList" class="task-list"></div>
+        
+        <div style="margin-top: 30px; text-align: center;">
+            <button class="secondary-btn" onclick="requestPermission()" style="width: auto; padding: 8px 15px;">🔔 Benachrichtigungen aktivieren</button>
+        </div>
+    </div>
+
+    <script>
+        // 1. Service Worker Registrierung
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js').then(() => console.log("SW aktiv"));
+        }
+
+        // 2. Daten laden oder neu erstellen
+        let data = JSON.parse(localStorage.getItem('routineAppData')) || {
+            activeId: 0,
+            categories: [{ id: 0, name: "Allgemein", tasks: [] }]
+        };
+
+        function save() {
+            localStorage.setItem('routineAppData', JSON.stringify(data));
+            render();
+        }
+
+        function requestPermission() {
+            Notification.requestPermission().then(permission => {
+                if (permission === "granted") alert("Erinnerungen sind jetzt an!");
+            });
+        }
+
+        function addCategory() {
+            const name = prompt("Name der neuen Liste (z.B. Arbeit, Sport):");
+            if (name) {
+                const newCat = { id: Date.now(), name: name, tasks: [] };
+                data.categories.push(newCat);
+                data.activeId = newCat.id;
+                save();
+            }
+        }
+
+        function addTask() {
+            const text = document.getElementById('taskInput').value;
+            const time = document.getElementById('timeInput').value;
+            if (!text || !time) return;
+
+            const activeCat = data.categories.find(c => c.id === data.activeId);
+            const newTask = { id: Date.now(), text, time, done: false };
+            activeCat.tasks.push(newTask);
+            
+            scheduleNotification(newTask);
+            
+            document.getElementById('taskInput').value = '';
+            save();
+        }
+
+        function scheduleNotification(task) {
+            if (Notification.permission === 'granted') {
+                const [h, m] = task.time.split(':');
+                const target = new Date();
+                target.setHours(h, m, 0);
+                const diff = target.getTime() - Date.now();
+                
+                if (diff > 0) {
+                    setTimeout(() => {
+                        navigator.serviceWorker.ready.then(reg => {
+                            reg.showNotification("Routine Manager", {
+                                body: "Zeit für: " + task.text,
+                                vibrate: [200, 100, 200]
+                            });
+                        });
+                    }, diff);
+                }
+            }
+        }
+
+        function toggleTask(taskId) {
+            const activeCat = data.categories.find(c => c.id === data.activeId);
+            const task = activeCat.tasks.find(t => t.id === taskId);
+            task.done = !task.done;
+            save();
+        }
+
+        function deleteTask(e, taskId) {
+            e.stopPropagation();
+            const activeCat = data.categories.find(c => c.id === data.activeId);
+            activeCat.tasks = activeCat.tasks.filter(t => t.id !== taskId);
+            save();
+        }
+
+        function render() {
+            const nav = document.getElementById('categoryNav');
+            nav.innerHTML = data.categories.map(c => `
+                <div class="nav-item ${c.id === data.activeId ? 'active' : ''}" onclick="switchCat(${c.id})">
+                    ${c.name}
+                </div>
+            `).join('');
+
+            const activeCat = data.categories.find(c => c.id === data.activeId);
+            document.getElementById('activeCategoryTitle').innerHTML = `<h2>${activeCat.name}</h2>`;
+            
+            const list = document.getElementById('taskList');
+            list.innerHTML = activeCat.tasks.sort((a,b) => a.time.localeCompare(b.time)).map(t => `
+                <div class="task-item ${t.done ? 'done' : ''}" onclick="toggleTask(${t.id})">
+                    <span><strong>${t.time}</strong> ${t.text}</span>
+                    <span class="delete-btn" onclick="deleteTask(event, ${t.id})">✕</span>
+                </div>
+            `).join('');
+        }
+
+        function switchCat(id) {
+            data.activeId = id;
+            save();
+        }
+
+        render();
+    </script>
+</body>
+</html>
